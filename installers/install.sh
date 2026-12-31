@@ -61,7 +61,8 @@ main() {
   case "$1" in
    --version) [ "$#" -ge 2 ] || fail '--version needs a tag'; version=$2; shift 2;;
    --install-dir) [ "$#" -ge 2 ] || fail '--install-dir needs a path'; destination=$2; shift 2;;
-   --help) printf '%s\n' 'Usage: sh install.sh [--version vX.Y.Z-beta] [--install-dir /absolute/path]'; return;;
+   --help) printf '%s\n' 'Usage: sh install.sh [--version vX.Y.Z] [--install-dir /absolute/path]' \
+     'To install a beta, pass its exact tag, for example --version v1.3.3-beta.'; return;;
    *) fail "Unknown argument: $1";;
   esac
  done

@@ -88,6 +88,7 @@ def verify_source(api, tag, commit):
     if comparison['status'] not in ('ahead','identical'): raise ValueError('Source is not reachable from main')
 
 def publish(api, tag, commit, files, builder_commit):
+    version_key(tag)  # Reject invalid versions before creating a draft.
     if not re.fullmatch(r"[0-9a-f]{40}", builder_commit): raise ValueError("Invalid builder commit")
     verify_source(api,tag,commit)
     marker=f'HyperBricks distribution\n\nSource: https://github.com/{SOURCE_REPO}/commit/{commit}\nBuilder commit: `{builder_commit}`\n'
@@ -134,7 +135,13 @@ def publish(api, tag, commit, files, builder_commit):
     for name,data in files.items():
         if actual[name].get('digest')!='sha256:'+sha(data) or actual[name].get('size')!=len(data): raise ValueError('Final digest mismatch')
     verify_source(api,tag,commit)
-    return api.call(f'/releases/{release_id}','PATCH',{'draft':False,'make_latest':'false'})
+    # Set Latest only on the final, verified release. Resuming a draft
+    # applies the same prerelease classification as creating it.
+    prerelease = '-' in tag
+    promote = not prerelease and default_update(api, tag) is not None
+    return api.call(f'/releases/{release_id}','PATCH', {
+        'draft': False, 'prerelease': prerelease, 'make_latest': 'true' if promote else 'false',
+    })
 
 def version_key(tag):
     if not re.fullmatch(r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+\.)*[0-9A-Za-z-]+)?', tag):
@@ -147,18 +154,13 @@ def version_key(tag):
         parts.append((0, int(item)) if item.isdigit() else (1, item))
     return tuple(map(int, core.split('.'))), not bool(separator), tuple(parts)
 
-def update_version(api, tag):
-    """Advance the public pointer only to a complete published builder release."""
-    incoming = version_key(tag)
-    release = api.call('/releases/tags/'+urllib.parse.quote(tag, safe=''))
-    if release['draft'] or release['tag_name'] != tag:
-        raise ValueError('Version pointer requires a published release')
-    for goos, arch in PLATFORMS:
-        name = f'hyperbricks_{tag}_{goos}_{arch}'+('.zip' if goos=='windows' else '.tar.gz')
-        for filename in (name, name+'.sha256'):
-            assets = [a for a in release['assets'] if a['name']==filename]
-            if len(assets)!=1 or assets[0].get('state')!='uploaded' or not re.fullmatch(r'sha256:[0-9a-f]{64}', assets[0].get('digest','')):
-                raise ValueError('Version pointer requires complete downloads')
+def default_key(tag):
+    # Prefer stable over any beta, then compare versions within the channel.
+    return '-' not in tag, version_key(tag)
+
+def default_update(api, tag):
+    """Return the conditional version.md update, or None to keep the default."""
+    incoming = default_key(tag)
     current = None
     try:
         current = api.call('/contents/version.md?ref=main')
@@ -168,12 +170,37 @@ def update_version(api, tag):
         text = base64.b64decode(current['content']).decode('utf-8')
         if not text.endswith('\n') or text.count('\n')!=1:
             raise ValueError('Invalid existing version.md')
-        if version_key(text[:-1]) >= incoming:
-            return  # Never downgrade the published channel.
+        if default_key(text[:-1]) >= incoming:
+            return None
+    # A previous run may have published a stable release before its
+    # version.md write failed. Also protect that release against rollback.
+    try:
+        latest = api.call('/releases/latest')
+    except urllib.error.HTTPError as error:
+        if error.code != 404: raise
+    else:
+        if default_key(latest['tag_name']) > incoming:
+            return None
     data = {'message':'Update published version to '+tag, 'branch':'main',
             'content':base64.b64encode((tag+'\n').encode()).decode()}
     if current is not None: data['sha']=current['sha']
-    api.call('/contents/version.md', 'PUT', data)
+    return data
+
+def update_version(api, tag):
+    """Advance the public pointer only to a complete published builder release."""
+    version_key(tag)
+    release = api.call('/releases/tags/'+urllib.parse.quote(tag, safe=''))
+    if release['draft'] or release['tag_name'] != tag or release['prerelease'] != ('-' in tag):
+        raise ValueError('Version pointer requires a published release')
+    for goos, arch in PLATFORMS:
+        name = f'hyperbricks_{tag}_{goos}_{arch}'+('.zip' if goos=='windows' else '.tar.gz')
+        for filename in (name, name+'.sha256'):
+            assets = [a for a in release['assets'] if a['name']==filename]
+            if len(assets)!=1 or assets[0].get('state')!='uploaded' or not re.fullmatch(r'sha256:[0-9a-f]{64}', assets[0].get('digest','')):
+                raise ValueError('Version pointer requires complete downloads')
+    data = default_update(api, tag)
+    if data is not None:
+        api.call('/contents/version.md', 'PUT', data)
 
 if __name__=='__main__':
     token=os.environ.get('RELEASE_TOKEN')
