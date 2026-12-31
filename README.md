@@ -30,8 +30,8 @@ create tags, publish releases or configure CI.
 
 ## GitHub Actions
 
-The **Build latest HyperBricks tag** workflow runs on pushes to this repository's
-`main`, on pull requests, and manually via **Actions → Build latest HyperBricks
+The **Build latest HyperBricks tag** workflow runs on pull requests and
+manually via **Actions → Build latest HyperBricks
 tag → Run workflow**. By default, each run selects the newest version tag reachable from
 upstream `main`, including betas, once and pins every job to its exact commit.
 The local script and CI share the same tag selector.
@@ -74,9 +74,10 @@ The resolved commit and selection mode appear in the run summary.
 `installers/install.sh` (macOS/Linux) and `installers/install.ps1` (Windows amd64)
 install to a user directory without administrator privileges or profile edits.
 By default both scripts read the single version line from `version.md` on
-builder `main` via raw.githubusercontent.com. Use `--version vX.Y.Z-beta` or
-PowerShell `-Version vX.Y.Z-beta` to skip that lookup and install a specific
-published release. Neither installer calls the GitHub API.
+builder `main` via raw.githubusercontent.com. After the first stable release,
+this selects the newest stable version. To install a specific release, including
+a beta, give its full tag with `--version v1.3.3-beta` or PowerShell
+`-Version v1.3.3-beta`. Neither installer calls the GitHub API.
 
 The scripts download the platform archive and its SHA-256 sidecar directly
 from builder release assets over HTTPS. They verify the archive hash before
@@ -111,9 +112,8 @@ The installers discover and download releases from **hyperbricks-builder**.
 Website distribution still requires copying the tested installers to the site
 and checking an installation against the published download assets.
 
-`version.md` contains the latest successfully published distribution tag on one
-line. After verifying and publishing a complete release, the CI publication job
-updates this file on builder `main` with its own authenticated `GITHUB_TOKEN`.
-It refuses incomplete releases and never moves the version backwards. These
-publication-time API requests are not performed by installer users. Updating
-the file does not trigger another build.
+The first stable release and each newer stable release become GitHub Latest.
+After verifying the published downloads, the workflow uses its own
+`GITHUB_TOKEN` to update the default installer tag in `version.md` on builder
+`main`. Publishing a later beta or an older stable version leaves both defaults
+in place. Updating the file does not trigger another build.
